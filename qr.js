@@ -6,10 +6,23 @@
 var QR = (function () {
   'use strict';
 
-  // Fejlkorrektion niveau M: kodeord pr. blok og antal blokke, indeks = version
-  var ECC_PER_BLOCK = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28];
-  var NUM_BLOCKS = [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49];
-  var FORMAT_ECC_M = 0;
+  // Fejlkorrektion: kodeord pr. blok og antal blokke, indeks = version.
+  // M bruges normalt; L (mindre fejlkorrektion, mere plads) bruges, når det
+  // giver en mindre og dermed lettere scanbar kode.
+  var LEVELS = {
+    M: {
+      format: 0,
+      eccPerBlock: [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28],
+      numBlocks: [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49],
+    },
+    L: {
+      format: 1,
+      eccPerBlock: [-1, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+      numBlocks: [-1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25],
+    },
+  };
+  // M foretrækkes, medmindre L kan klare sig med en mindre version
+  var M_MAX_VERSION_BEFORE_L = 10;
 
   function getBit(x, i) { return ((x >>> i) & 1) !== 0; }
 
@@ -23,8 +36,17 @@ var QR = (function () {
     return result;
   }
 
-  function numDataCodewords(ver) {
-    return Math.floor(numRawDataModules(ver) / 8) - ECC_PER_BLOCK[ver] * NUM_BLOCKS[ver];
+  function numDataCodewords(ver, level) {
+    return Math.floor(numRawDataModules(ver) / 8) - level.eccPerBlock[ver] * level.numBlocks[ver];
+  }
+
+  // Mindste version, der kan rumme `byteCount` bytes, eller 0 hvis ingen kan
+  function smallestVersion(byteCount, level) {
+    for (var ver = 1; ver <= 40; ver++) {
+      var ccBits = ver < 10 ? 8 : 16;
+      if (4 + ccBits + byteCount * 8 <= numDataCodewords(ver, level) * 8) return ver;
+    }
+    return 0;
   }
 
   // ---------- Reed-Solomon over GF(2^8) ----------
@@ -73,12 +95,15 @@ var QR = (function () {
   function encode(text) {
     var data = utf8Bytes(text);
 
-    var ver, ccBits;
-    for (ver = 1; ver <= 40; ver++) {
-      ccBits = ver < 10 ? 8 : 16;
-      if (4 + ccBits + data.length * 8 <= numDataCodewords(ver) * 8) break;
+    var level = LEVELS.M;
+    var ver = smallestVersion(data.length, LEVELS.M);
+    var verL = smallestVersion(data.length, LEVELS.L);
+    if (verL && (!ver || (ver > M_MAX_VERSION_BEFORE_L && verL < ver))) {
+      level = LEVELS.L;
+      ver = verL;
     }
-    if (ver > 40) throw new Error('Teksten er for lang til en QR-kode');
+    if (!ver) throw new Error('Teksten er for lang til en QR-kode');
+    var ccBits = ver < 10 ? 8 : 16;
 
     // Databits: tilstand (byte) + længde + data + afslutning + udfyldning
     var bits = [];
@@ -86,7 +111,7 @@ var QR = (function () {
     append(4, 4);
     append(data.length, ccBits);
     data.forEach(function (b) { append(b, 8); });
-    var capBits = numDataCodewords(ver) * 8;
+    var capBits = numDataCodewords(ver, level) * 8;
     append(0, Math.min(4, capBits - bits.length));
     append(0, (8 - (bits.length % 8)) % 8);
     for (var pad = 0xec; bits.length < capBits; pad ^= 0xec ^ 0x11) append(pad, 8);
@@ -98,13 +123,13 @@ var QR = (function () {
       dataCw.push(byte);
     }
 
-    var codewords = addEccAndInterleave(dataCw, ver);
-    return buildMatrix(codewords, ver);
+    var codewords = addEccAndInterleave(dataCw, ver, level);
+    return buildMatrix(codewords, ver, level);
   }
 
-  function addEccAndInterleave(data, ver) {
-    var numBlocks = NUM_BLOCKS[ver];
-    var eccLen = ECC_PER_BLOCK[ver];
+  function addEccAndInterleave(data, ver, level) {
+    var numBlocks = level.numBlocks[ver];
+    var eccLen = level.eccPerBlock[ver];
     var rawCw = Math.floor(numRawDataModules(ver) / 8);
     var numShort = numBlocks - (rawCw % numBlocks);
     var shortLen = Math.floor(rawCw / numBlocks);
@@ -129,7 +154,7 @@ var QR = (function () {
   }
 
   // ---------- Matrix ----------
-  function buildMatrix(codewords, ver) {
+  function buildMatrix(codewords, ver, level) {
     var size = ver * 4 + 17;
     var modules = [], isFn = [];
     for (var r = 0; r < size; r++) {
@@ -173,7 +198,7 @@ var QR = (function () {
     }
 
     function drawFormat(mask) {
-      var data = (FORMAT_ECC_M << 3) | mask;
+      var data = (level.format << 3) | mask;
       var rem = data;
       for (var i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
       var bits = ((data << 10) | rem) ^ 0x5412;

@@ -6,6 +6,7 @@
   'use strict';
 
   // ---------- Konfiguration ----------
+  // De faste missioner. Værten kan tilføje sine egne oven i dem.
   const MISSIONS = [
     'Du skal holde en person tale hvor du indrager alle/taler dirikte til alle',
     'Du skal hælde på din sidemands glas hver gang det er halvt tomt',
@@ -18,29 +19,59 @@
     'Hold en tale på mindst 3 min og et selv valgt emne',
     'Sig “astrolog” mindst 10 gange under middagen',
   ];
+  const MAX_CUSTOM_MISSIONS = 10;
+  const MAX_MISSION_LENGTH = 120;
   // Hver spiller får sin egen mission, så der kan højst være lige så mange
   // spillere som missioner. Med færre spillere bruges et tilfældigt udvalg.
   const MIN_PLAYERS = 2;
-  const MAX_PLAYERS = MISSIONS.length;
-  const DEFAULT_PLAYERS = MAX_PLAYERS;
+  const ABSOLUTE_MAX_PLAYERS = MISSIONS.length + MAX_CUSTOM_MISSIONS;
+  const DEFAULT_PLAYERS = MISSIONS.length;
   const STORAGE_KEY = 'hemmelige-missioner:v1';
   const MIN_PIN_LENGTH = 4;
   const ONLINE_URL = 'https://caspernilakantan.github.io/hemmelige-missioner/';
   // Læg et billede med et af disse navne i samme mappe som index.html
   const BACKGROUND_FILES = ['tivoli.jpg', 'tivoli.jpeg', 'tivoli.png', 'tivoli.webp'];
 
-  // ---------- Tilstand ----------
-  function emptyState(players = DEFAULT_PLAYERS) {
-    return { names: Array(players).fill(''), assignment: null, pin: '' };
+  // ---------- Missioner ----------
+  // "|" bruges som skilletegn i delingslinket, så det erstattes her
+  const normalizeMission = (text) =>
+    String(text).replace(/\|/g, '/').replace(/\s+/g, ' ').trim().slice(0, MAX_MISSION_LENGTH);
+  const missionKey = (text) => normalizeMission(text).toLocaleLowerCase('da');
+
+  function sanitizeCustomMissions(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set(MISSIONS.map(missionKey));
+    const out = [];
+    for (const item of list) {
+      if (typeof item !== 'string') continue;
+      const text = normalizeMission(item);
+      const key = missionKey(text);
+      if (!text || seen.has(key)) continue;
+      seen.add(key);
+      out.push(text);
+      if (out.length >= MAX_CUSTOM_MISSIONS) break;
+    }
+    return out;
   }
 
-  const isValidPlayerCount = (n) => Number.isInteger(n) && n >= MIN_PLAYERS && n <= MAX_PLAYERS;
+  // Alle missioner, der kan trækkes: de faste + værtens egne
+  const missionPool = () => MISSIONS.concat(state.customMissions);
+  const maxPlayers = () => missionPool().length;
 
-  // assignment[i] = indeks i MISSIONS for gæst nr. i + 1 (alle forskellige)
+  // ---------- Tilstand ----------
+  function emptyState(players = DEFAULT_PLAYERS, customMissions = []) {
+    return { names: Array(players).fill(''), assignment: null, pin: '', customMissions };
+  }
+
+  const isValidPlayerCount = (n) => Number.isInteger(n) && n >= MIN_PLAYERS && n <= ABSOLUTE_MAX_PLAYERS;
+
+  // assignment[i] = missionsteksten til gæst nr. i + 1 (alle forskellige).
+  // Teksten gemmes direkte, så det ikke ødelægger en tildeling, hvis
+  // værten senere retter eller sletter en af sine egne missioner.
   function isValidAssignment(a, players) {
     return Array.isArray(a) &&
       a.length === players &&
-      a.every((i) => Number.isInteger(i) && i >= 0 && i < MISSIONS.length) &&
+      a.every((m) => typeof m === 'string' && m.trim() !== '') &&
       new Set(a).size === a.length;
   }
 
@@ -52,10 +83,17 @@
       const saved = Array.isArray(s.names) ? s.names : [];
       const players = isValidPlayerCount(saved.length) ? saved.length : DEFAULT_PLAYERS;
       const names = Array.from({ length: players }, (_, i) => (typeof saved[i] === 'string' ? saved[i] : ''));
+
+      let assignment = s.assignment;
+      // Ældre versioner gemte et nummer i den faste liste i stedet for teksten
+      if (Array.isArray(assignment) && assignment.every((v) => Number.isInteger(v))) {
+        assignment = assignment.map((i) => MISSIONS[i]);
+      }
       return {
         names,
-        assignment: isValidAssignment(s.assignment, players) ? s.assignment : null,
+        assignment: isValidAssignment(assignment, players) ? assignment : null,
         pin: typeof s.pin === 'string' ? s.pin : '',
+        customMissions: sanitizeCustomMissions(s.customMissions),
       };
     } catch {
       return emptyState();
@@ -80,8 +118,8 @@
     return buf[0] % max;
   }
 
-  function shuffledMissionIndices() {
-    const arr = Array.from({ length: MISSIONS.length }, (_, i) => i);
+  function shuffled(list) {
+    const arr = list.slice();
     for (let i = arr.length - 1; i > 0; i--) {
       const j = randomInt(i + 1);
       [arr[i], arr[j]] = [arr[j], arr[i]];
@@ -91,10 +129,12 @@
 
   // Ny fordeling for `players` spillere, garanteret forskellig fra den forrige
   function newAssignment(players, previous) {
+    const pool = missionPool();
+    if (players > pool.length) throw new Error('Der er flere spillere end missioner');
     const comparable = previous && previous.length === players;
     let next;
     do {
-      next = shuffledMissionIndices().slice(0, players);
+      next = shuffled(pool).slice(0, players);
     } while (comparable && next.every((v, i) => v === previous[i]));
     return next;
   }
@@ -122,24 +162,49 @@
   }
 
   // Kompakt format (kort link = lille QR-kode):
-  // "2|<ét ciffer pr. spiller: mission>|<kode>|<navn 1>|…|<navn N>"
-  // Ét ciffer pr. mission virker, så længe der højst er 10 missioner.
+  // "3|<kode>|<navn 1>|…|<navn N>|<mission 1>|…|<mission N>"
+  // En fast mission skrives som "b<nr>", en egen mission som "c<tekst>".
+  // (Format "2" fra tidligere links kan stadig læses.)
   const SEP = '|';
   const clean = (str) => str.split(SEP).join('');
 
+  function encodeMissionRef(text) {
+    const i = MISSIONS.indexOf(text);
+    return i >= 0 ? `b${i}` : `c${clean(text)}`;
+  }
+
+  function decodeMissionRef(ref) {
+    if (/^b\d+$/.test(ref)) return MISSIONS[Number(ref.slice(1))] ?? null;
+    if (ref.startsWith('c')) return normalizeMission(ref.slice(1)) || null;
+    return null;
+  }
+
   function encodeShare(s) {
-    const text = ['2', s.assignment.join(''), clean(s.pin), ...s.names.map(clean)].join(SEP);
+    const text = ['3', clean(s.pin), ...s.names.map(clean), ...s.assignment.map(encodeMissionRef)].join(SEP);
     return toBase64Url(xorBytes(new TextEncoder().encode(text)));
   }
 
   function decodeShare(code) {
     try {
       const parts = new TextDecoder().decode(xorBytes(fromBase64Url(code))).split(SEP);
-      const players = parts.length - 3;
-      if (parts[0] !== '2' || !isValidPlayerCount(players) || !/^\d+$/.test(parts[1])) return null;
-      const assignment = Array.from(parts[1], Number);
-      if (!isValidAssignment(assignment, players)) return null;
-      return { names: parts.slice(3), assignment, pin: parts[2] };
+      let names, assignment, pin;
+      if (parts[0] === '3') {
+        const players = (parts.length - 2) / 2;
+        if (!isValidPlayerCount(players)) return null;
+        pin = parts[1];
+        names = parts.slice(2, 2 + players);
+        assignment = parts.slice(2 + players).map(decodeMissionRef);
+      } else if (parts[0] === '2') {
+        const players = parts.length - 3;
+        if (!isValidPlayerCount(players) || !/^\d+$/.test(parts[1])) return null;
+        pin = parts[2];
+        names = parts.slice(3);
+        assignment = Array.from(parts[1], (d) => MISSIONS[Number(d)] ?? null);
+      } else {
+        return null;
+      }
+      if (!isValidAssignment(assignment, names.length)) return null;
+      return { names, assignment, pin };
     } catch {
       return null;
     }
@@ -160,7 +225,8 @@
       toast('Linket er ugyldigt – bed værten om et nyt');
       return false;
     }
-    state = imported;
+    // Enhedens egne missioner beholdes (vigtigt hvis værten selv åbner linket)
+    state = { ...imported, customMissions: state.customMissions };
     saveState();
     return true;
   }
@@ -264,7 +330,7 @@
     const name = state.names[i].trim();
     $('reveal-number').textContent = String(n);
     $('reveal-name').textContent = name ? `Til ${name}` : `Gæst nr. ${n}`;
-    $('reveal-mission').textContent = MISSIONS[state.assignment[i]];
+    $('reveal-mission').textContent = state.assignment[i];
     guestInput.value = '';
     guestInput.blur();
     show('reveal');
@@ -328,7 +394,7 @@
       'Det sletter alle navne og missioner. Fortsæt?'
     );
     if (!ok) return;
-    state = emptyState();
+    state = emptyState(DEFAULT_PLAYERS, state.customMissions); // egne missioner beholdes
     saveState();
     hostUnlocked = true;
     renderSetup();
@@ -389,12 +455,17 @@
     );
 
     const n = names.length;
+    const max = maxPlayers();
+    const full = n >= max;
+    const canAddMissions = state.customMissions.length < MAX_CUSTOM_MISSIONS;
     const addBtn = $('player-add');
-    addBtn.disabled = n >= MAX_PLAYERS;
-    addBtn.textContent = n >= MAX_PLAYERS
-      ? `Maks. ${MAX_PLAYERS} spillere – én mission hver`
-      : '+ Tilføj spiller';
-    $('player-count').textContent = `${n} ${n === 1 ? 'spiller' : 'spillere'} (${MIN_PLAYERS}–${MAX_PLAYERS})`;
+    addBtn.disabled = full;
+    addBtn.textContent = !full
+      ? '+ Tilføj spiller'
+      : canAddMissions
+        ? `${max} missioner = maks. ${max} spillere – tilføj flere missioner nedenfor`
+        : `Maks. ${max} spillere`;
+    $('player-count').textContent = `${n} ${n === 1 ? 'spiller' : 'spillere'} · plads til ${max}`;
 
     // "Gem navne" kan kun beholde missionerne, hvis antallet er uændret
     const countChanged = Boolean(state.assignment) && n !== state.assignment.length;
@@ -409,13 +480,16 @@
 
   function renderSetup() {
     renderNameRows(state.names);
+    renderMissions();
     pinField.value = state.pin;
     setupError.textContent = '';
+    missionError.textContent = '';
+    missionInput.value = '';
   }
 
   $('player-add').addEventListener('click', () => {
     const names = currentNames();
-    if (names.length >= MAX_PLAYERS) return;
+    if (names.length >= maxPlayers()) return;
     names.push('');
     renderNameRows(names, names.length - 1);
     setupError.textContent = '';
@@ -460,6 +534,12 @@
       inputs[firstEmpty].focus();
       return null;
     }
+    if (names.length > maxPlayers()) {
+      setupError.textContent =
+        `Der er ${names.length} spillere men kun ${maxPlayers()} missioner. Tilføj missioner eller fjern spillere.`;
+      missionInput.focus();
+      return null;
+    }
     if (pin.length < MIN_PIN_LENGTH) {
       setupError.textContent = `Værtskoden skal være mindst ${MIN_PIN_LENGTH} tegn.`;
       pinField.focus();
@@ -468,6 +548,142 @@
     setupError.textContent = '';
     return { names, pin };
   }
+
+  // ---------- Missioner (faste + værtens egne) ----------
+  const customList = $('custom-list');
+  const missionInput = $('mission-input');
+  const missionError = $('mission-error');
+
+  // Den faste liste vises kun til orientering
+  $('builtin-list').replaceChildren(
+    ...MISSIONS.map((text) => {
+      const li = document.createElement('li');
+      li.textContent = text;
+      return li;
+    })
+  );
+
+  function renderMissions() {
+    customList.replaceChildren(
+      ...state.customMissions.map((text, i) => {
+        const li = document.createElement('li');
+        li.className = 'custom-row';
+
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'text-input';
+        input.value = text;
+        input.maxLength = MAX_MISSION_LENGTH;
+        input.dataset.index = String(i);
+        input.setAttribute('enterkeyhint', 'done');
+        input.setAttribute('aria-label', `Egen mission ${i + 1}`);
+
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'name-remove';
+        remove.dataset.missionRemove = String(i);
+        remove.textContent = '×';
+        remove.title = 'Fjern mission';
+        remove.setAttribute('aria-label', `Fjern egen mission ${i + 1}`);
+
+        li.append(input, remove);
+        return li;
+      })
+    );
+
+    const own = state.customMissions.length;
+    $('mission-count').textContent = `${MISSIONS.length} faste + ${own} egne = ${MISSIONS.length + own}`;
+    $('custom-empty').hidden = own > 0;
+
+    const full = own >= MAX_CUSTOM_MISSIONS;
+    missionInput.disabled = full;
+    $('mission-add').disabled = full;
+    missionInput.placeholder = full
+      ? `Du har nået grænsen på ${MAX_CUSTOM_MISSIONS} egne missioner`
+      : 'Skriv en ny mission …';
+  }
+
+  // Opdaterer både missionslisten og spillergrænsen
+  function missionsChanged() {
+    saveState();
+    renderMissions();
+    renderNameRows(currentNames());
+    missionError.textContent = '';
+  }
+
+  const isDuplicateMission = (text, ignoreCustomIndex = -1) =>
+    missionPool().some((m, j) => j !== MISSIONS.length + ignoreCustomIndex && missionKey(m) === missionKey(text));
+
+  function addMission() {
+    const text = normalizeMission(missionInput.value);
+    if (!text) {
+      missionError.textContent = 'Skriv missionen først.';
+      missionInput.focus();
+      return;
+    }
+    if (state.customMissions.length >= MAX_CUSTOM_MISSIONS) return;
+    if (isDuplicateMission(text)) {
+      missionError.textContent = 'Den mission findes allerede.';
+      missionInput.focus();
+      return;
+    }
+    state.customMissions = [...state.customMissions, text];
+    missionsChanged();
+    missionInput.value = '';
+    missionInput.focus();
+    toast(`Missionen er tilføjet – nu er der plads til ${maxPlayers()} spillere`);
+  }
+
+  $('mission-add').addEventListener('click', addMission);
+  missionInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      addMission();
+    }
+  });
+  missionInput.addEventListener('input', () => { missionError.textContent = ''; });
+
+  customList.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-mission-remove]');
+    if (!btn) return;
+    const players = nameInputs().length;
+    if (maxPlayers() - 1 < players) {
+      missionError.textContent =
+        `Der er ${players} spillere, så du skal have mindst ${players} missioner. Fjern en spiller først.`;
+      return;
+    }
+    const i = Number(btn.dataset.missionRemove);
+    state.customMissions = state.customMissions.filter((_, j) => j !== i);
+    missionsChanged();
+    toast('Missionen er fjernet');
+  });
+
+  // Ret en egen mission direkte i listen
+  customList.addEventListener('change', (e) => {
+    const input = e.target;
+    if (input.tagName !== 'INPUT') return;
+    const i = Number(input.dataset.index);
+    const text = normalizeMission(input.value);
+    if (!text || isDuplicateMission(text, i)) {
+      missionError.textContent = text
+        ? 'Den mission findes allerede.'
+        : 'En mission kan ikke være tom – brug × for at fjerne den.';
+      input.value = state.customMissions[i];
+      return;
+    }
+    state.customMissions = state.customMissions.map((m, j) => (j === i ? text : m));
+    saveState();
+    input.value = text;
+    missionError.textContent = '';
+  });
+
+  // Enter i et missionsfelt gemmer i stedet for at tildele
+  customList.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT') {
+      e.preventDefault();
+      e.target.blur();
+    }
+  });
 
   $('setup-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -546,7 +762,7 @@
         nameEl.textContent = name || `Gæst ${i + 1}`;
         const missionEl = document.createElement('p');
         missionEl.className = 'assign-mission';
-        missionEl.textContent = MISSIONS[state.assignment[i]];
+        missionEl.textContent = state.assignment[i];
         body.append(nameEl, missionEl);
 
         li.append(num, body);
@@ -562,7 +778,7 @@
     try {
       target.innerHTML = QR.toSvg(url); // SVG genereret lokalt – ingen brugerdata som HTML
     } catch {
-      target.textContent = 'QR-koden kunne ikke laves – brug linket i stedet.';
+      target.textContent = 'Der er for meget tekst til en QR-kode. Kortere missioner eller navne hjælper – ellers send linket til gæsterne.';
     }
   }
 
@@ -570,6 +786,7 @@
     const url = shareUrl();
     $('share-link').value = url;
     renderQr($('qr-small'), url);
+    $('qr-hint').hidden = url.length <= 900;
     $('share-native').hidden = typeof navigator.share !== 'function';
 
     const warning = $('share-warning');
@@ -635,7 +852,7 @@
 
   function buildCopyText() {
     const lines = state.names.map(
-      (name, i) => `${i + 1}. ${name || `Gæst ${i + 1}`}: ${MISSIONS[state.assignment[i]]}`
+      (name, i) => `${i + 1}. ${name || `Gæst ${i + 1}`}: ${state.assignment[i]}`
     );
     return ['Hemmelige Missioner', '', ...lines].join('\n');
   }
@@ -686,7 +903,8 @@
 
   $('host-reset').addEventListener('click', () => {
     if (!confirm('Slet alle navne og missioner og start forfra?')) return;
-    state = { ...emptyState(state.names.length), pin: state.pin }; // antal og kode beholdes
+    // Antal spillere, kode og egne missioner beholdes
+    state = { ...emptyState(state.names.length, state.customMissions), pin: state.pin };
     saveState();
     renderSetup();
     show('setup');

@@ -88,6 +88,32 @@
         <button class="btn btn-secondary btn-block player-add" id="player-add" type="button">+ Tilføj spiller</button>
         <p class="notice" id="setup-note" hidden>Antallet af spillere er ændret. Tryk "Tildel missioner" for at lave en ny fordeling.</p>
 
+        <section class="missions-box" aria-labelledby="missions-title">
+          <div class="missions-head">
+            <h2 class="section-title" id="missions-title">Missioner</h2>
+            <span class="player-count" id="mission-count"></span>
+          </div>
+          <p class="share-text">Hver spiller får sin egen mission, så der kan være lige så mange spillere, som der er missioner. Tilføj dine egne for at få plads til flere.</p>
+
+          <details class="builtin">
+            <summary>Se de 10 faste missioner</summary>
+            <ol class="builtin-list" id="builtin-list"></ol>
+          </details>
+
+          <p class="field-label">Dine egne missioner</p>
+          <ul class="custom-list" id="custom-list"></ul>
+          <p class="custom-empty" id="custom-empty">Du har ikke tilføjet nogen endnu.</p>
+
+          <div class="mission-add">
+            <label for="mission-input" class="sr-only">Ny mission</label>
+            <textarea id="mission-input" class="text-input mission-input" rows="2" maxlength="120"
+                      enterkeyhint="done" placeholder="Skriv en ny mission …"></textarea>
+            <button class="btn btn-secondary" id="mission-add" type="button">+ Tilføj mission</button>
+          </div>
+          <p class="form-error" id="mission-error" role="alert"></p>
+          <p class="mission-note">Missionerne gemmes med det samme. Nye og rettede missioner bruges, næste gang du trykker "Tildel missioner".</p>
+        </section>
+
         <label class="field">
           <span class="field-label">Værtskode <small>(mindst 4 tegn – beskytter oversigten)</small></span>
           <input id="pin-field" class="text-input" type="password" inputmode="numeric" autocomplete="new-password" placeholder="F.eks. 2412">
@@ -124,6 +150,7 @@
           <button class="qr-small" id="qr-small" type="button" aria-label="Vis QR-koden i stor størrelse"></button>
           <button class="btn btn-primary" id="qr-show" type="button">Vis stor QR-kode</button>
         </div>
+        <p class="qr-hint" id="qr-hint" hidden>Med mange spillere eller lange missioner bliver QR-koden tæt. Vis den i stor størrelse, og bed gæsterne holde telefonen roligt, tæt på skærmen.</p>
         <input id="share-link" class="text-input share-input" type="text" readonly aria-label="Link til gæsterne">
         <div class="share-actions">
           <button class="btn btn-secondary" id="share-copy" type="button">Kopiér link</button>
@@ -136,7 +163,7 @@
         <button class="btn btn-secondary" id="host-copy" type="button">Kopiér alle missioner</button>
         <button class="btn btn-secondary" id="host-print" type="button">Print</button>
         <button class="btn btn-secondary" id="host-shuffle" type="button">Bland igen</button>
-        <button class="btn btn-secondary" id="host-edit" type="button">Rediger navne</button>
+        <button class="btn btn-secondary" id="host-edit" type="button">Rediger opsætning</button>
       </div>
       <button class="btn btn-primary btn-block no-print" id="host-lock" type="button">🔒 Lås og gå til gæstevisning</button>
       <div class="row-actions no-print">
