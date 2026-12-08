@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0a1a">
+  <title>Hemmelige Missioner</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Baggrund: Tivoli-foto hvis det findes (tivoli.jpg), ellers animeret nattehimmel -->
+  <div class="bg" aria-hidden="true">
+    <canvas id="sky" class="bg-sky"></canvas>
+    <div id="bg-photo" class="bg-photo"></div>
+    <div class="bg-shade"></div>
+  </div>
+
+  <header class="topbar no-print">
+    <div class="brand"><span class="brand-star">✦</span> Hemmelige Missioner</div>
+    <button class="btn btn-ghost btn-small" id="host-btn" type="button">Vært</button>
+  </header>
+
+  <main class="app">
+
+    <!-- ============ GÆST: indtast nummer ============ -->
+    <section class="card card-narrow view" id="view-guest">
+      <p class="eyebrow">Til aftenens gæster</p>
+      <h1 class="title">Din hemmelige mission</h1>
+      <p class="lead">Indtast det nummer, du har fået af værten.</p>
+
+      <form id="guest-form" class="guest-form" autocomplete="off" novalidate>
+        <label for="guest-number" class="sr-only">Dit nummer</label>
+        <input id="guest-number" class="number-input" type="text" inputmode="numeric"
+               pattern="[0-9]*" maxlength="2" placeholder="1–10" autocomplete="off">
+        <button class="btn btn-primary btn-block" type="submit">Vis min mission</button>
+      </form>
+      <p class="form-error" id="guest-error" role="alert"></p>
+
+      <p class="notice" id="guest-status" hidden>Værten har ikke tildelt missionerne endnu.</p>
+      <p class="hint">Hold skærmen for dig selv – ingen andre må se den.</p>
+    </section>
+
+    <!-- ============ GÆST: afsløring ============ -->
+    <section class="view view-reveal" id="view-reveal" hidden>
+      <div class="card card-narrow reveal-card" id="reveal-card">
+        <p class="eyebrow">Mission til nr. <span id="reveal-number"></span></p>
+        <h2 class="reveal-name" id="reveal-name"></h2>
+
+        <div class="seal-wrap" aria-hidden="true">
+          <div class="sparkles" id="sparkles"></div>
+          <div class="seal">✦</div>
+        </div>
+
+        <p class="reveal-mission" id="reveal-mission"></p>
+        <p class="hint">Hold den hemmelig hele aftenen 🤫</p>
+        <button class="btn btn-primary btn-block" id="reveal-back" type="button">Skjul og gå tilbage</button>
+      </div>
+    </section>
+
+    <!-- ============ VÆRT: kode ============ -->
+    <section class="card card-narrow view" id="view-pin" hidden>
+      <p class="eyebrow">Kun for værten</p>
+      <h1 class="title title-small">Indtast værtskode</h1>
+      <form id="pin-form" class="stack" autocomplete="off" novalidate>
+        <label for="pin-input" class="sr-only">Værtskode</label>
+        <input id="pin-input" class="text-input text-center" type="password" inputmode="numeric"
+               placeholder="••••" autocomplete="off">
+        <button class="btn btn-primary btn-block" type="submit">Lås op</button>
+      </form>
+      <p class="form-error" id="pin-error" role="alert"></p>
+      <div class="row-actions">
+        <button class="btn btn-ghost btn-small" id="pin-cancel" type="button">Tilbage</button>
+        <button class="btn btn-link btn-small" id="pin-forgot" type="button">Glemt koden?</button>
+      </div>
+    </section>
+
+    <!-- ============ VÆRT: opsætning ============ -->
+    <section class="card card-wide view" id="view-setup" hidden>
+      <p class="eyebrow">Værtens opsætning</p>
+      <h1 class="title title-small">Aftenens 10 gæster</h1>
+      <p class="lead">Skriv gæsternes navne ud for det nummer, de får.</p>
+
+      <form id="setup-form" autocomplete="off" novalidate>
+        <div class="name-grid" id="name-grid"></div>
+
+        <label class="field">
+          <span class="field-label">Værtskode <small>(mindst 4 tegn – beskytter oversigten)</small></span>
+          <input id="pin-field" class="text-input" type="password" inputmode="numeric" autocomplete="new-password" placeholder="F.eks. 2412">
+        </label>
+
+        <p class="form-error" id="setup-error" role="alert"></p>
+
+        <button class="btn btn-primary btn-block btn-large" type="submit">✦ Tildel missioner</button>
+        <div class="row-actions">
+          <button class="btn btn-ghost btn-small" id="setup-save" type="button" hidden>Gem navne (behold missioner)</button>
+          <button class="btn btn-ghost btn-small" id="setup-clear" type="button">Ryd alle navne</button>
+          <button class="btn btn-ghost btn-small" id="setup-cancel" type="button">Annullér</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- ============ VÆRT: oversigt ============ -->
+    <section class="card card-wide view" id="view-host" hidden>
+      <div class="host-head">
+        <div>
+          <p class="eyebrow">Kun for værten</p>
+          <h1 class="title title-small">Alle missioner</h1>
+        </div>
+        <span class="badge no-print">🔒 Hemmeligt</span>
+      </div>
+      <p class="print-only print-title">Hemmelige Missioner</p>
+
+      <ol class="assign-list" id="assign-list"></ol>
+
+      <div class="share-box no-print">
+        <p class="field-label">Del med gæsterne</p>
+        <p class="share-text">Lad gæsterne scanne QR-koden, eller send dem linket. De åbner det på deres egen telefon, skriver deres nummer og ser kun deres egen mission.</p>
+        <div class="qr-row">
+          <button class="qr-small" id="qr-small" type="button" aria-label="Vis QR-koden i stor størrelse"></button>
+          <button class="btn btn-primary" id="qr-show" type="button">Vis stor QR-kode</button>
+        </div>
+        <input id="share-link" class="text-input share-input" type="text" readonly aria-label="Link til gæsterne">
+        <div class="share-actions">
+          <button class="btn btn-secondary" id="share-copy" type="button">Kopiér link</button>
+          <button class="btn btn-secondary" id="share-native" type="button" hidden>Del…</button>
+        </div>
+        <p class="notice notice-warn" id="share-warning" hidden></p>
+      </div>
+
+      <div class="host-actions no-print">
+        <button class="btn btn-secondary" id="host-copy" type="button">Kopiér alle missioner</button>
+        <button class="btn btn-secondary" id="host-print" type="button">Print</button>
+        <button class="btn btn-secondary" id="host-shuffle" type="button">Bland igen</button>
+        <button class="btn btn-secondary" id="host-edit" type="button">Rediger navne</button>
+      </div>
+      <button class="btn btn-primary btn-block no-print" id="host-lock" type="button">🔒 Lås og gå til gæstevisning</button>
+      <div class="row-actions no-print">
+        <button class="btn btn-link btn-small btn-danger" id="host-reset" type="button">Ryd alt og start forfra</button>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Stor QR-kode, som gæsterne scanner fra værtens skærm -->
+  <div class="qr-overlay" id="qr-overlay" role="dialog" aria-modal="true" aria-label="QR-kode til gæsterne" hidden>
+    <div class="qr-sheet">
+      <p class="qr-title">✦ Hemmelige Missioner ✦</p>
+      <div class="qr-big" id="qr-big"></div>
+      <p class="qr-caption">Scan med kameraet, og skriv dit nummer</p>
+      <div class="qr-sheet-actions no-print">
+        <button class="btn btn-secondary btn-on-light" id="qr-print" type="button">Print</button>
+        <button class="btn btn-primary" id="qr-close" type="button">Luk</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="qr.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
