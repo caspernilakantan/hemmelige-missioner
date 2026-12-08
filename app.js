@@ -18,7 +18,11 @@
     'Hold en tale på mindst 3 min og et selv valgt emne',
     'Sig “astrolog” mindst 10 gange under middagen',
   ];
-  const COUNT = MISSIONS.length; // 10 gæster, 10 missioner
+  // Hver spiller får sin egen mission, så der kan højst være lige så mange
+  // spillere som missioner. Med færre spillere bruges et tilfældigt udvalg.
+  const MIN_PLAYERS = 2;
+  const MAX_PLAYERS = MISSIONS.length;
+  const DEFAULT_PLAYERS = MAX_PLAYERS;
   const STORAGE_KEY = 'hemmelige-missioner:v1';
   const MIN_PIN_LENGTH = 4;
   const ONLINE_URL = 'https://caspernilakantan.github.io/hemmelige-missioner/';
@@ -26,16 +30,18 @@
   const BACKGROUND_FILES = ['tivoli.jpg', 'tivoli.jpeg', 'tivoli.png', 'tivoli.webp'];
 
   // ---------- Tilstand ----------
-  function emptyState() {
-    return { names: Array(COUNT).fill(''), assignment: null, pin: '' };
+  function emptyState(players = DEFAULT_PLAYERS) {
+    return { names: Array(players).fill(''), assignment: null, pin: '' };
   }
 
-  // assignment[i] = indeks i MISSIONS for gæst nr. i + 1
-  function isValidAssignment(a) {
+  const isValidPlayerCount = (n) => Number.isInteger(n) && n >= MIN_PLAYERS && n <= MAX_PLAYERS;
+
+  // assignment[i] = indeks i MISSIONS for gæst nr. i + 1 (alle forskellige)
+  function isValidAssignment(a, players) {
     return Array.isArray(a) &&
-      a.length === COUNT &&
-      a.every((i) => Number.isInteger(i) && i >= 0 && i < COUNT) &&
-      new Set(a).size === COUNT;
+      a.length === players &&
+      a.every((i) => Number.isInteger(i) && i >= 0 && i < MISSIONS.length) &&
+      new Set(a).size === a.length;
   }
 
   function loadState() {
@@ -43,10 +49,12 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return emptyState();
       const s = JSON.parse(raw) || {};
-      const names = Array.isArray(s.names) ? s.names : [];
+      const saved = Array.isArray(s.names) ? s.names : [];
+      const players = isValidPlayerCount(saved.length) ? saved.length : DEFAULT_PLAYERS;
+      const names = Array.from({ length: players }, (_, i) => (typeof saved[i] === 'string' ? saved[i] : ''));
       return {
-        names: Array.from({ length: COUNT }, (_, i) => (typeof names[i] === 'string' ? names[i] : '')),
-        assignment: isValidAssignment(s.assignment) ? s.assignment : null,
+        names,
+        assignment: isValidAssignment(s.assignment, players) ? s.assignment : null,
         pin: typeof s.pin === 'string' ? s.pin : '',
       };
     } catch {
@@ -72,8 +80,8 @@
     return buf[0] % max;
   }
 
-  function shuffledIndices() {
-    const arr = Array.from({ length: COUNT }, (_, i) => i);
+  function shuffledMissionIndices() {
+    const arr = Array.from({ length: MISSIONS.length }, (_, i) => i);
     for (let i = arr.length - 1; i > 0; i--) {
       const j = randomInt(i + 1);
       [arr[i], arr[j]] = [arr[j], arr[i]];
@@ -81,12 +89,13 @@
     return arr;
   }
 
-  // Ny fordeling der garanteret er forskellig fra den forrige
-  function newAssignment(previous) {
+  // Ny fordeling for `players` spillere, garanteret forskellig fra den forrige
+  function newAssignment(players, previous) {
+    const comparable = previous && previous.length === players;
     let next;
     do {
-      next = shuffledIndices();
-    } while (previous && next.every((v, i) => v === previous[i]));
+      next = shuffledMissionIndices().slice(0, players);
+    } while (comparable && next.every((v, i) => v === previous[i]));
     return next;
   }
 
@@ -113,7 +122,8 @@
   }
 
   // Kompakt format (kort link = lille QR-kode):
-  // "2|<10 cifre: missioner>|<kode>|<navn 1>|…|<navn 10>"
+  // "2|<ét ciffer pr. spiller: mission>|<kode>|<navn 1>|…|<navn N>"
+  // Ét ciffer pr. mission virker, så længe der højst er 10 missioner.
   const SEP = '|';
   const clean = (str) => str.split(SEP).join('');
 
@@ -125,9 +135,10 @@
   function decodeShare(code) {
     try {
       const parts = new TextDecoder().decode(xorBytes(fromBase64Url(code))).split(SEP);
-      if (parts.length !== 3 + COUNT || parts[0] !== '2' || !/^\d+$/.test(parts[1])) return null;
+      const players = parts.length - 3;
+      if (parts[0] !== '2' || !isValidPlayerCount(players) || !/^\d+$/.test(parts[1])) return null;
       const assignment = Array.from(parts[1], Number);
-      if (!isValidAssignment(assignment)) return null;
+      if (!isValidAssignment(assignment, players)) return null;
       return { names: parts.slice(3), assignment, pin: parts[2] };
     } catch {
       return null;
@@ -198,6 +209,7 @@
 
   function renderGuest() {
     $('guest-status').hidden = Boolean(state.assignment);
+    guestInput.placeholder = `1–${state.names.length}`;
   }
 
   function goToGuest() {
@@ -222,8 +234,9 @@
       guestError.textContent = 'Værten har ikke tildelt missionerne endnu.';
       return;
     }
-    if (!/^\d{1,2}$/.test(raw) || n < 1 || n > COUNT) {
-      guestError.textContent = `Skriv et nummer fra 1 til ${COUNT}.`;
+    const players = state.names.length;
+    if (!/^\d{1,2}$/.test(raw) || n < 1 || n > players) {
+      guestError.textContent = `Skriv et nummer fra 1 til ${players}.`;
       guestInput.select();
       return;
     }
@@ -334,10 +347,16 @@
     return Array.from(nameGrid.querySelectorAll('input'));
   }
 
-  function renderSetup() {
+  function currentNames() {
+    return nameInputs().map((input) => input.value);
+  }
+
+  // Tegner navnefelterne ud fra en kladde (ændres først i state ved "Tildel"/"Gem")
+  function renderNameRows(names, focusIndex) {
+    const canRemove = names.length > MIN_PLAYERS;
     nameGrid.replaceChildren(
-      ...state.names.map((name, i) => {
-        const row = document.createElement('label');
+      ...names.map((name, i) => {
+        const row = document.createElement('div');
         row.className = 'name-row';
 
         const num = document.createElement('span');
@@ -355,14 +374,65 @@
         input.setAttribute('enterkeyhint', 'next');
         input.setAttribute('aria-label', `Navn på gæst nr. ${i + 1}`);
 
-        row.append(num, input);
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'name-remove';
+        remove.dataset.remove = String(i);
+        remove.textContent = '×';
+        remove.disabled = !canRemove;
+        remove.setAttribute('aria-label', `Fjern gæst nr. ${i + 1}`);
+        remove.title = canRemove ? 'Fjern spiller' : `Mindst ${MIN_PLAYERS} spillere`;
+
+        row.append(num, input, remove);
         return row;
       })
     );
+
+    const n = names.length;
+    const addBtn = $('player-add');
+    addBtn.disabled = n >= MAX_PLAYERS;
+    addBtn.textContent = n >= MAX_PLAYERS
+      ? `Maks. ${MAX_PLAYERS} spillere – én mission hver`
+      : '+ Tilføj spiller';
+    $('player-count').textContent = `${n} ${n === 1 ? 'spiller' : 'spillere'} (${MIN_PLAYERS}–${MAX_PLAYERS})`;
+
+    // "Gem navne" kan kun beholde missionerne, hvis antallet er uændret
+    const countChanged = Boolean(state.assignment) && n !== state.assignment.length;
+    $('setup-save').hidden = !state.assignment || countChanged;
+    $('setup-note').hidden = !countChanged;
+
+    if (focusIndex != null) {
+      const inputs = nameInputs();
+      (inputs[focusIndex] || inputs[inputs.length - 1]).focus();
+    }
+  }
+
+  function renderSetup() {
+    renderNameRows(state.names);
     pinField.value = state.pin;
     setupError.textContent = '';
-    $('setup-save').hidden = !state.assignment;
   }
+
+  $('player-add').addEventListener('click', () => {
+    const names = currentNames();
+    if (names.length >= MAX_PLAYERS) return;
+    names.push('');
+    renderNameRows(names, names.length - 1);
+    setupError.textContent = '';
+  });
+
+  nameGrid.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-remove]');
+    if (!btn || btn.disabled) return;
+    const index = Number(btn.dataset.remove);
+    const names = currentNames();
+    if (names.length <= MIN_PLAYERS) return;
+    const removed = names[index].trim();
+    names.splice(index, 1);
+    renderNameRows(names, Math.min(index, names.length - 1));
+    setupError.textContent = '';
+    toast(removed ? `${removed} er fjernet` : 'Spilleren er fjernet');
+  });
 
   // Enter i et navnefelt hopper til næste felt i stedet for at tildele
   nameGrid.addEventListener('keydown', (e) => {
@@ -386,7 +456,7 @@
     const firstEmpty = names.findIndex((n) => !n);
     inputs.forEach((input, i) => input.classList.toggle('is-invalid', !names[i]));
     if (firstEmpty !== -1) {
-      setupError.textContent = `Udfyld alle ${COUNT} navne.`;
+      setupError.textContent = 'Udfyld alle navne – eller fjern de tomme pladser.';
       inputs[firstEmpty].focus();
       return null;
     }
@@ -414,7 +484,7 @@
 
     state.names = data.names;
     state.pin = data.pin;
-    state.assignment = newAssignment(state.assignment);
+    state.assignment = newAssignment(data.names.length, state.assignment);
     saveState();
     renderHost(true);
     show('host');
@@ -424,6 +494,7 @@
   $('setup-save').addEventListener('click', () => {
     const data = readSetup();
     if (!data) return;
+    if (!state.assignment || data.names.length !== state.assignment.length) return;
     state.names = data.names;
     state.pin = data.pin;
     saveState();
@@ -602,7 +673,7 @@
       'Gæster, der allerede har set deres mission, får en ny.'
     );
     if (!ok) return;
-    state.assignment = newAssignment(state.assignment);
+    state.assignment = newAssignment(state.names.length, state.assignment);
     saveState();
     renderHost(true);
     toast('Blandet på ny 🎆 – send det nye link til gæsterne');
@@ -615,7 +686,7 @@
 
   $('host-reset').addEventListener('click', () => {
     if (!confirm('Slet alle navne og missioner og start forfra?')) return;
-    state = { ...emptyState(), pin: state.pin }; // værtskoden beholdes
+    state = { ...emptyState(state.names.length), pin: state.pin }; // antal og kode beholdes
     saveState();
     renderSetup();
     show('setup');

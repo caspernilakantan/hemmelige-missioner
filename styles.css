@@ -272,7 +272,31 @@ button, input { font: inherit; color: inherit; }
 @media (min-width: 560px) {
   .name-grid { grid-template-columns: 1fr 1fr; gap: 0.75rem 1rem; }
 }
-.name-row { display: flex; align-items: center; gap: 0.6rem; }
+.name-row { display: flex; align-items: center; gap: 0.5rem; }
+.name-row .text-input { flex: 1; }
+.name-remove {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: none;
+  color: var(--faint);
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+}
+.name-remove:hover:not(:disabled) { color: var(--danger); background: rgba(255, 138, 138, 0.12); border-color: rgba(255, 138, 138, 0.3); }
+.name-remove:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 2px; }
+.name-remove:disabled { opacity: 0.25; cursor: not-allowed; }
+.players-head { display: flex; justify-content: flex-end; margin: -0.75rem 0 0.6rem; }
+.player-count { font-size: 0.85rem; color: var(--faint); }
+.player-add { margin-top: 0.9rem; border-style: dashed; }
+.player-add:disabled { opacity: 0.55; cursor: not-allowed; }
 .name-num {
   flex: none;
   display: grid;

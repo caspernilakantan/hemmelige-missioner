@@ -77,11 +77,16 @@
     <!-- ============ VÆRT: opsætning ============ -->
     <section class="card card-wide view" id="view-setup" hidden>
       <p class="eyebrow">Værtens opsætning</p>
-      <h1 class="title title-small">Aftenens 10 gæster</h1>
-      <p class="lead">Skriv gæsternes navne ud for det nummer, de får.</p>
+      <h1 class="title title-small">Aftenens gæster</h1>
+      <p class="lead">Skriv gæsternes navne ud for det nummer, de får. Tilføj eller fjern spillere efter behov.</p>
 
       <form id="setup-form" autocomplete="off" novalidate>
+        <div class="players-head">
+          <span class="player-count" id="player-count"></span>
+        </div>
         <div class="name-grid" id="name-grid"></div>
+        <button class="btn btn-secondary btn-block player-add" id="player-add" type="button">+ Tilføj spiller</button>
+        <p class="notice" id="setup-note" hidden>Antallet af spillere er ændret. Tryk "Tildel missioner" for at lave en ny fordeling.</p>
 
         <label class="field">
           <span class="field-label">Værtskode <small>(mindst 4 tegn – beskytter oversigten)</small></span>
